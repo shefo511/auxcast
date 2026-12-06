@@ -1,0 +1,48 @@
+name: Unpack update zip
+
+# Unpacks any .zip uploaded to the repo root, commits its files, then deletes the zip.
+on:
+  push:
+    paths:
+      - '*.zip'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency: unpack
+
+jobs:
+  unpack:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Unzip and commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          shopt -s nullglob
+          zips=(*.zip)
+          if [ ${#zips[@]} -eq 0 ]; then
+            echo "No zip file found in the repo root."
+            exit 0
+          fi
+          for z in "${zips[@]}"; do
+            echo "Unpacking $z"
+            unzip -o -q "$z" -x '.github/*' '__MACOSX/*' || [ $? -eq 1 ]
+            git rm -q -f -- "$z"
+          done
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -q -m "Unpack ${zips[*]}"
+          git push origin "HEAD:${GITHUB_REF_NAME}"
+          # Start the matching build when its workflow file exists
+          changed=$(git show --name-only --format= HEAD)
+          for w in android server; do
+            if [ -f ".github/workflows/$w.yml" ] && echo "$changed" | grep -q "^$w/"; then
+              gh workflow run "$w.yml" || echo "Could not start $w.yml"
+            fi
+          done
